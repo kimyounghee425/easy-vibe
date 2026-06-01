@@ -1,0 +1,1011 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>중→한 번역 파이프라인 설계</title>
+    <style>
+      :root {
+        --bg: #f7f8fa;
+        --panel: #ffffff;
+        --panel-2: #f1f3f6;
+        --line: #e4e8ec;
+        --ink: #1a2330;
+        --muted: #56616f;
+        --faint: #9099a5;
+        --accent: #2563eb;
+        --accent-2: #15a34a;
+        --crit: #dc2626;
+        --major: #d97706;
+        --minor: #a98a00;
+        --mech: #0d9aa1;
+        --radius: 14px;
+        --mono:
+          ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace;
+        --sans:
+          -apple-system, BlinkMacSystemFont, 'Pretendard',
+          'Apple SD Gothic Neo', 'Segoe UI', Roboto, sans-serif;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html {
+        scroll-behavior: smooth;
+      }
+      body {
+        margin: 0;
+        background: radial-gradient(
+            1200px 600px at 80% -10%,
+            #eaf0fb 0%,
+            var(--bg) 55%
+          )
+          fixed;
+        color: var(--ink);
+        font-family: var(--sans);
+        line-height: 1.7;
+        -webkit-font-smoothing: antialiased;
+      }
+      .wrap {
+        max-width: 980px;
+        margin: 0 auto;
+        padding: 56px 24px 100px;
+      }
+
+      header.hero {
+        margin-bottom: 56px;
+      }
+      .kicker {
+        display: inline-block;
+        font-family: var(--mono);
+        font-size: 12px;
+        letter-spacing: 0.12em;
+        text-transform: uppercase;
+        color: var(--accent);
+        border: 1px solid var(--line);
+        padding: 5px 12px;
+        border-radius: 999px;
+        margin-bottom: 18px;
+        background: var(--panel);
+      }
+      h1 {
+        font-size: 38px;
+        line-height: 1.25;
+        margin: 0 0 14px;
+        letter-spacing: -0.02em;
+      }
+      h1 .grad {
+        background: linear-gradient(90deg, var(--accent), var(--accent-2));
+        -webkit-background-clip: text;
+        background-clip: text;
+        color: transparent;
+      }
+      .lede {
+        font-size: 17px;
+        color: var(--muted);
+        max-width: 70ch;
+      }
+      .lede b {
+        color: var(--ink);
+        font-weight: 600;
+      }
+
+      .principle {
+        margin-top: 26px;
+        padding: 20px 22px;
+        border-left: 3px solid var(--accent);
+        background: var(--panel);
+        border-radius: 0 var(--radius) var(--radius) 0;
+        font-size: 16px;
+      }
+      .principle b {
+        color: var(--accent-2);
+      }
+
+      section {
+        margin-top: 54px;
+      }
+      h2 {
+        font-size: 13px;
+        font-family: var(--mono);
+        letter-spacing: 0.14em;
+        text-transform: uppercase;
+        color: var(--faint);
+        margin: 0 0 18px;
+      }
+      h3 {
+        font-size: 22px;
+        margin: 0 0 10px;
+        letter-spacing: -0.01em;
+      }
+      p {
+        color: var(--muted);
+      }
+      p.tight {
+        margin: 6px 0;
+      }
+
+      .card {
+        background: var(--panel);
+        border: 1px solid var(--line);
+        border-radius: var(--radius);
+        padding: 22px 24px;
+      }
+      .grid {
+        display: grid;
+        gap: 16px;
+      }
+      .grid.cols-3 {
+        grid-template-columns: repeat(3, 1fr);
+      }
+      @media (max-width: 760px) {
+        .grid.cols-3 {
+          grid-template-columns: 1fr;
+        }
+        h1 {
+          font-size: 30px;
+        }
+      }
+
+      /* agents */
+      .agent {
+        position: relative;
+        overflow: hidden;
+      }
+      .agent .role {
+        font-family: var(--mono);
+        font-size: 12px;
+        color: var(--faint);
+      }
+      .agent .name {
+        font-size: 19px;
+        font-weight: 700;
+        margin: 4px 0 10px;
+      }
+      .agent .model {
+        display: inline-block;
+        font-family: var(--mono);
+        font-size: 11px;
+        padding: 3px 9px;
+        border-radius: 999px;
+        border: 1px solid var(--line);
+        color: var(--muted);
+      }
+      .agent ul {
+        margin: 12px 0 0;
+        padding-left: 18px;
+        color: var(--muted);
+        font-size: 14px;
+      }
+      .agent ul li {
+        margin: 5px 0;
+      }
+      .agent .bar {
+        position: absolute;
+        left: 0;
+        top: 0;
+        bottom: 0;
+        width: 4px;
+      }
+      .b-translate {
+        background: var(--accent);
+      }
+      .b-review {
+        background: var(--crit);
+      }
+      .b-grade {
+        background: var(--accent-2);
+      }
+
+      /* flow / conveyor */
+      .flow {
+        display: grid;
+        gap: 10px;
+      }
+      .stage {
+        display: grid;
+        grid-template-columns: 56px 1fr auto;
+        align-items: center;
+        gap: 16px;
+        background: var(--panel);
+        border: 1px solid var(--line);
+        border-radius: 12px;
+        padding: 14px 18px;
+      }
+      .stage .sid {
+        font-family: var(--mono);
+        font-weight: 700;
+        font-size: 14px;
+        color: #fff;
+        width: 38px;
+        height: 38px;
+        border-radius: 9px;
+        display: grid;
+        place-items: center;
+      }
+      .sid.s1 {
+        background: var(--mech);
+      }
+      .sid.s2 {
+        background: var(--accent);
+      }
+      .sid.s3 {
+        background: var(--mech);
+      }
+      .sid.s4 {
+        background: var(--crit);
+      }
+      .sid.s5 {
+        background: var(--major);
+      }
+      .sid.s6 {
+        background: var(--accent-2);
+      }
+      .stage .what {
+      }
+      .stage .what b {
+        color: var(--ink);
+      }
+      .stage .what span {
+        display: block;
+        color: var(--muted);
+        font-size: 13.5px;
+      }
+      .stage .who {
+        font-family: var(--mono);
+        font-size: 11px;
+        color: var(--faint);
+        text-align: right;
+        white-space: nowrap;
+      }
+      .loopwrap {
+        border: 1px dashed #c4ccd6;
+        border-radius: 14px;
+        padding: 14px;
+        margin: 10px 0;
+        position: relative;
+      }
+      .loopwrap::before {
+        content: '🔁 랄프 루프 · 최대 4회';
+        position: absolute;
+        top: -11px;
+        left: 16px;
+        background: var(--bg);
+        padding: 0 10px;
+        font-family: var(--mono);
+        font-size: 11px;
+        color: var(--major);
+      }
+
+      .guards {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 12px;
+        margin-top: 14px;
+      }
+      @media (max-width: 760px) {
+        .guards {
+          grid-template-columns: 1fr;
+        }
+      }
+      .guard {
+        background: var(--panel-2);
+        border: 1px solid var(--line);
+        border-radius: 10px;
+        padding: 14px 16px;
+      }
+      .guard .t {
+        font-weight: 700;
+        font-size: 14px;
+        margin-bottom: 4px;
+      }
+      .guard .d {
+        font-size: 13px;
+        color: var(--muted);
+      }
+
+      /* flags table */
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 14px;
+      }
+      th,
+      td {
+        text-align: left;
+        padding: 11px 12px;
+        border-bottom: 1px solid var(--line);
+      }
+      th {
+        font-family: var(--mono);
+        font-size: 11px;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: var(--faint);
+      }
+      td code {
+        font-family: var(--mono);
+        color: var(--accent);
+      }
+      .sev {
+        font-family: var(--mono);
+        font-size: 11px;
+        font-weight: 700;
+        padding: 3px 9px;
+        border-radius: 999px;
+        white-space: nowrap;
+      }
+      .sev.c {
+        color: var(--crit);
+        border: 1px solid color-mix(in srgb, var(--crit) 40%, transparent);
+        background: color-mix(in srgb, var(--crit) 12%, transparent);
+      }
+      .sev.m {
+        color: var(--major);
+        border: 1px solid color-mix(in srgb, var(--major) 40%, transparent);
+        background: color-mix(in srgb, var(--major) 12%, transparent);
+      }
+      .sev.n {
+        color: var(--minor);
+        border: 1px solid color-mix(in srgb, var(--minor) 40%, transparent);
+        background: color-mix(in srgb, var(--minor) 12%, transparent);
+      }
+
+      .split2 {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 16px;
+      }
+      @media (max-width: 760px) {
+        .split2 {
+          grid-template-columns: 1fr;
+        }
+      }
+      ul.clean {
+        list-style: none;
+        padding: 0;
+        margin: 0;
+      }
+      ul.clean li {
+        padding: 8px 0;
+        border-bottom: 1px solid var(--line);
+        color: var(--muted);
+        font-size: 14px;
+        display: flex;
+        gap: 10px;
+      }
+      ul.clean li:last-child {
+        border-bottom: 0;
+      }
+      ul.clean li::before {
+        content: '✓';
+        color: var(--accent-2);
+        font-weight: 700;
+      }
+      ul.clean.x li::before {
+        content: '✗';
+        color: var(--faint);
+      }
+
+      .bias {
+        background: linear-gradient(180deg, var(--panel), var(--panel-2));
+        border: 1px solid var(--line);
+        border-radius: var(--radius);
+        padding: 24px;
+      }
+      .bias .q {
+        font-size: 16px;
+        color: var(--ink);
+        border-left: 3px solid var(--accent-2);
+        padding-left: 14px;
+        margin: 0 0 16px;
+      }
+      .sampleflow {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        flex-wrap: wrap;
+        font-size: 13.5px;
+      }
+      .pill {
+        font-family: var(--mono);
+        font-size: 12px;
+        padding: 6px 12px;
+        border-radius: 999px;
+        border: 1px solid var(--line);
+        background: var(--panel);
+        color: var(--muted);
+      }
+      .pill.dice {
+        color: var(--accent-2);
+        border-color: color-mix(in srgb, var(--accent-2) 40%, transparent);
+      }
+      .pill.eye {
+        color: var(--accent);
+        border-color: color-mix(in srgb, var(--accent) 40%, transparent);
+      }
+      .arrow {
+        color: var(--faint);
+      }
+
+      /* gate / phase */
+      .codeblk {
+        font-family: var(--mono);
+        font-size: 13px;
+        background: var(--panel-2);
+        border: 1px solid var(--line);
+        border-radius: 10px;
+        padding: 16px 18px;
+        color: #404a57;
+        white-space: pre;
+        overflow-x: auto;
+      }
+      .codeblk .k {
+        color: var(--accent);
+      }
+      .codeblk .ok {
+        color: var(--accent-2);
+      }
+      .codeblk .bad {
+        color: var(--major);
+      }
+
+      .phases {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 16px;
+      }
+      @media (max-width: 760px) {
+        .phases {
+          grid-template-columns: 1fr;
+        }
+      }
+      .phase .h {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        margin-bottom: 10px;
+      }
+      .phase .num {
+        font-family: var(--mono);
+        font-weight: 700;
+        width: 26px;
+        height: 26px;
+        border-radius: 7px;
+        display: grid;
+        place-items: center;
+        font-size: 13px;
+        color: #fff;
+      }
+      .phase.p1 .num {
+        background: var(--accent);
+      }
+      .phase.p2 .num {
+        background: var(--accent-2);
+      }
+
+      .human {
+        background: var(--panel);
+        border: 1px solid var(--line);
+        border-radius: var(--radius);
+        padding: 24px;
+      }
+      .human ol {
+        margin: 0;
+        padding-left: 20px;
+      }
+      .human ol li {
+        margin: 10px 0;
+        color: var(--ink);
+      }
+      .human ol li span {
+        color: var(--muted);
+        font-size: 14px;
+      }
+
+      .artifacts {
+        font-family: var(--mono);
+        font-size: 13px;
+      }
+      .artifacts .row {
+        display: grid;
+        grid-template-columns: 280px 1fr;
+        gap: 14px;
+        padding: 9px 0;
+        border-bottom: 1px solid var(--line);
+      }
+      .artifacts .row:last-child {
+        border-bottom: 0;
+      }
+      .artifacts .path {
+        color: var(--accent);
+      }
+      .artifacts .desc {
+        color: var(--muted);
+        font-family: var(--sans);
+        font-size: 13.5px;
+      }
+      @media (max-width: 760px) {
+        .artifacts .row {
+          grid-template-columns: 1fr;
+          gap: 2px;
+        }
+      }
+
+      footer {
+        margin-top: 60px;
+        padding-top: 24px;
+        border-top: 1px solid var(--line);
+        color: var(--faint);
+        font-size: 13px;
+      }
+      .tag {
+        font-family: var(--mono);
+        font-size: 11px;
+        color: var(--faint);
+      }
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <header class="hero">
+        <span class="kicker">Translation Pipeline · zh-cn → ko-kr</span>
+        <h1>
+          대량 중국어 문서를<br /><span class="grad">읽지 않고도</span> 일정
+          품질로 한국어화하기
+        </h1>
+        <p class="lede">
+          목표는 <b>"완벽한 번역"</b>이 아니라
+          <b>"흔들리지 않는 일정 품질"</b>입니다. 검수자가 중국어를 못 읽고 양이
+          많아 전수 검사가 불가능하므로, AI가 실수할 수 있는 지점을
+          <b>구조적으로 드러내고 자동으로 걸러낸 뒤</b>, 사람은
+          <b>편향 없이 뽑힌 표본 2문단</b>만 확인합니다.
+        </p>
+        <div class="principle">
+          핵심 원칙 — 번역을 <b>"한 방에"</b> 시키지 않습니다. 여러 검사대를
+          가진 컨베이어 벨트에 태우고,
+          <b>번역하는 AI ≠ 검사하는 AI ≠ 표본 고르는 AI</b>로 역할을 분리해
+          <b>자기검사의 맹점</b>을 제거합니다.
+        </div>
+      </header>
+
+      <!-- AGENTS -->
+      <section>
+        <h2>역할 분리 · 에이전트 3명</h2>
+        <div class="grid cols-3">
+          <div class="card agent">
+            <div class="bar b-translate"></div>
+            <div class="role">S2 · WRITER</div>
+            <div class="name">translator</div>
+            <span class="model">sonnet</span>
+            <ul>
+              <li>중국어 → 자연스러운 한국어</li>
+              <li>용어집 절대 준수 · 의역 금지</li>
+              <li>구조(헤딩·표·목록) 보존</li>
+              <li>출력: 번역본 + 신규 용어후보 + 섹션별 confidence</li>
+            </ul>
+          </div>
+          <div class="card agent">
+            <div class="bar b-review"></div>
+            <div class="role">S4 · ACCURACY REVIEWER</div>
+            <div class="name">reviewer</div>
+            <span class="model">opus</span>
+            <ul>
+              <li>원문 ↔ 번역 대조, 트집 잡기 전담</li>
+              <li>읽기 전용 — 번역 못 고침</li>
+              <li>플래그 + 심각도 + 전체 confidence 산출</li>
+              <li>랄프 루프를 구동하는 심판</li>
+            </ul>
+          </div>
+          <div class="card agent">
+            <div class="bar b-grade"></div>
+            <div class="role">표본 채점 · FRESH EYES</div>
+            <div class="name">sample-grader</div>
+            <span class="model">sonnet / haiku</span>
+            <ul>
+              <li>랜덤 5문단을 백지 상태로 받음</li>
+              <li>루프 플래그·원문 안 봄 (앵커링 차단)</li>
+              <li>한국어 품질만 랭킹 → 워스트 2개</li>
+              <li>검사관 맹점에 물들지 않음</li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      <!-- CONVEYOR -->
+      <section>
+        <h2>컨베이어 흐름 · 한 챕터당</h2>
+        <div class="flow">
+          <div class="stage">
+            <div class="sid s1">S1</div>
+            <div class="what">
+              <b>자르기 (split)</b
+              ><span
+                >8천 자 넘는 챕터만 <code>##</code> 헤딩 기준으로 섹션 분할.
+                작은 건 통째로.</span
+              >
+            </div>
+            <div class="who">기계 · 스크립트</div>
+          </div>
+
+          <div class="loopwrap">
+            <div class="flow">
+              <div class="stage">
+                <div class="sid s2">S2</div>
+                <div class="what">
+                  <b>번역 / 수정</b
+                  ><span
+                    >첫 회는 전체 번역, 이후 회차는 플래그 난 부분만 수정.</span
+                  >
+                </div>
+                <div class="who">translator · sonnet</div>
+              </div>
+              <div class="stage">
+                <div class="sid s3">S3</div>
+                <div class="what">
+                  <b>기계 검사 (0차 관문)</b
+                  ><span
+                    >셀 수 있는 것 전부 자동 검사. 통과 못 하면 다음으로 안
+                    감.</span
+                  >
+                </div>
+                <div class="who">기계 · 스크립트</div>
+              </div>
+              <div class="stage">
+                <div class="sid s4">S4</div>
+                <div class="what">
+                  <b>정확성 리뷰</b
+                  ><span
+                    >의미·뉘앙스 플래그 + confidence 산출. 종료 조건 판정.</span
+                  >
+                </div>
+                <div class="who">reviewer · opus</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="stage">
+            <div class="sid s6">S6</div>
+            <div class="what">
+              <b>최종 보고서 + 표본 추출</b
+              ><span
+                >루프 이력 요약 · 랜덤 5문단 → 워스트 2 · 신규 용어후보.</span
+              >
+            </div>
+            <div class="who">기계 + sample-grader</div>
+          </div>
+        </div>
+
+        <div class="guards">
+          <div class="guard">
+            <div class="t">🎯 종료 조건</div>
+            <div class="d">
+              Critical 0 · Major 0 · 기계검사 통과 → 탈출.
+              <b>Minor는 종료를 막지 않음</b>(조용히 누적).
+            </div>
+          </div>
+          <div class="guard">
+            <div class="t">⛔ 최대 횟수</div>
+            <div class="d">
+              4회 초과 시 강제 중단 → "자동 해결 실패" 깃발 → 사람에게
+              에스컬레이션.
+            </div>
+          </div>
+          <div class="guard">
+            <div class="t">🔍 정체 감지</div>
+            <div class="d">
+              플래그 수가 직전 회차와 같으면(개선 없음) 조기 중단. 무한 핑퐁
+              방지.
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- FLAGS -->
+      <section>
+        <h2>품질 플래그 체계 · 객관적 판정 기준</h2>
+        <h3>검사관(opus)이 잡는 것 — 기계가 못 보는 의미·뉘앙스</h3>
+        <p class="tight">
+          검사관은 "별로다"가 아니라
+          <b style="color: var(--ink)">아래 고정 목록에 대조해서만</b>
+          판정합니다. 이 신호가 곧 자동 게이트의 측정 도구가 됩니다.
+        </p>
+        <div class="card" style="margin-top: 14px; padding: 6px 8px">
+          <table>
+            <thead>
+              <tr>
+                <th>코드</th>
+                <th>플래그</th>
+                <th>정의</th>
+                <th>심각도</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><code>A1</code></td>
+                <td>오역</td>
+                <td>원문과 의미가 다름</td>
+                <td><span class="sev c">CRITICAL</span></td>
+              </tr>
+              <tr>
+                <td><code>A2</code></td>
+                <td>누락</td>
+                <td>원문 문장·항목이 번역에서 사라짐</td>
+                <td><span class="sev c">CRITICAL</span></td>
+              </tr>
+              <tr>
+                <td><code>A3</code></td>
+                <td>환각/추가</td>
+                <td>원문에 없는 내용을 지어냄</td>
+                <td><span class="sev c">CRITICAL</span></td>
+              </tr>
+              <tr>
+                <td><code>A4</code></td>
+                <td>의역 과다</td>
+                <td>의미는 비슷하나 위험하게 풀어씀</td>
+                <td><span class="sev m">MAJOR</span></td>
+              </tr>
+              <tr>
+                <td><code>T1</code></td>
+                <td>용어 흔들림</td>
+                <td>용어집 표준어 안 씀 / 같은 개념 딴 단어</td>
+                <td><span class="sev m">MAJOR</span></td>
+              </tr>
+              <tr>
+                <td><code>U1</code></td>
+                <td>원문 모호</td>
+                <td>원문 자체가 애매 → 추측 말고 깃발만</td>
+                <td><span class="sev m">MAJOR</span></td>
+              </tr>
+              <tr>
+                <td><code>N1</code></td>
+                <td>어색한 한국어</td>
+                <td>직역투 · 비문</td>
+                <td><span class="sev n">MINOR</span></td>
+              </tr>
+              <tr>
+                <td><code>N2</code></td>
+                <td>톤 위반</td>
+                <td>존댓말 규칙 어김 / UI 라벨에 존댓말</td>
+                <td><span class="sev n">MINOR</span></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3 style="margin-top: 30px">분담 — 중복 없이</h3>
+        <div class="split2" style="margin-top: 14px">
+          <div class="card">
+            <div
+              class="role"
+              style="
+                font-family: var(--mono);
+                font-size: 12px;
+                color: var(--mech);
+                margin-bottom: 10px;
+              "
+            >
+              기계 스크립트 (S3) — 셀 수 있는 것
+            </div>
+            <ul class="clean">
+              <li>중국어(CJK) 잔존 검출</li>
+              <li>헤딩·표 행·코드블록·이미지 개수 패리티</li>
+              <li>frontmatter <i>키</i> 보존 (값만 번역됐나)</li>
+              <li>링크 URL · 헤딩 앵커 보존</li>
+              <li>금지어 grep 스캔</li>
+              <li><code>npm run build</code> 통과</li>
+            </ul>
+          </div>
+          <div class="card">
+            <div
+              class="role"
+              style="
+                font-family: var(--mono);
+                font-size: 12px;
+                color: var(--crit);
+                margin-bottom: 10px;
+              "
+            >
+              검사관 opus (S4) — 의미
+            </div>
+            <ul class="clean x">
+              <li>표 깨졌나? → 기계가 봄 (검사관 안 봄)</li>
+              <li>중국어 남았나? → 기계가 봄</li>
+            </ul>
+            <p style="font-size: 13.5px; margin-top: 12px">
+              검사관은 기계가 할 일에 토큰을 쓰지 않고
+              <b style="color: var(--ink)">오직 의미·정확성·뉘앙스</b>에만
+              집중합니다.
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <!-- SAMPLING / BIAS -->
+      <section>
+        <h2>편향 없는 사람 검수 표본</h2>
+        <div class="bias">
+          <p class="q">
+            "검사관이 자신 없는 2개를 고르면 →
+            <b style="color: var(--accent-2)">확신하는데 사실 틀린</b> 부분은
+            절대 안 보여준다. 가장 위험한 건 바로 그 맹점인데."
+          </p>
+          <p>
+            그래서 <b style="color: var(--ink)">고치기</b>와
+            <b style="color: var(--ink)">품질 추정</b>의 목적을 분리합니다.
+            고치기는 검사관 플래그로,
+            <b style="color: var(--ink)">추정용 표본은 랜덤으로</b> 뽑습니다.
+          </p>
+          <div class="sampleflow" style="margin-top: 18px">
+            <span class="pill dice">🎲 전체 문단에서 랜덤 5개</span>
+            <span class="arrow">→</span>
+            <span class="pill">sample-grader가 한국어 품질 랭킹</span>
+            <span class="arrow">→</span>
+            <span class="pill eye">👁 워스트 2개만 사람에게</span>
+          </div>
+          <p style="margin-top: 18px; font-size: 14px">
+            후보 풀(5개)이 <b style="color: var(--ink)">랜덤</b>이라 검사관이
+            "괜찮다"고 착각한 문단도 들어올 수 있습니다. 풀 자체엔 편향이 없고,
+            워스트 2 선택은
+            <b style="color: var(--ink)">제한된 사람 눈을 효율적으로 쓰는 것</b
+            >일 뿐입니다.
+            <span class="tag"
+              >※ 랜덤 5개 전부 progress.md에 기록 → 편향 없는 표본 신호
+              누적</span
+            >
+          </p>
+        </div>
+      </section>
+
+      <!-- HUMAN -->
+      <section>
+        <h2>사람이 실제로 보는 것 · 챕터당</h2>
+        <div class="human">
+          <ol>
+            <li>
+              몇 번 만에 수렴했나
+              <span
+                >— 예: 3회. 4회 걸려도 안 끝났으면 이 챕터를 의심하라는
+                경고등.</span
+              >
+            </li>
+            <li>
+              루프별 플래그 한 줄 요약
+              <span
+                >— "Loop1: Critical 2, Major 3 / Loop2: Major 1 / Loop3:
+                깨끗"</span
+              >
+            </li>
+            <li>
+              랜덤에서 뽑힌 워스트 2문단
+              <span
+                >— 한국어만 읽고 톤·자연스러움·용어 일관성 확인. 중국어는 안
+                봄.</span
+              >
+            </li>
+            <li>신규 용어 후보 <span>— 있으면 승인 → 용어집에 편입.</span></li>
+          </ol>
+        </div>
+      </section>
+
+      <!-- PHASE 1 -> 2 -->
+      <section>
+        <h2>품질을 "일정 수준 이상"으로 유지하는 장치 · 1단계 → 2단계</h2>
+        <p class="tight">
+          스테이지(S1~S6)는
+          <b style="color: var(--ink)">두 단계에서 그대로 재사용</b>합니다.
+          바뀌는 건 맨 끝의 <b style="color: var(--ink)">판정 방식</b>뿐입니다.
+        </p>
+        <div class="phases" style="margin-top: 16px">
+          <div class="card phase p1">
+            <div class="h">
+              <span class="num">1</span>
+              <h3 style="margin: 0; font-size: 18px">슬래시 커맨드 (지금)</h3>
+            </div>
+            <p style="font-size: 14px">
+              챕터 하나씩 수동 호출 → 멈춤 → 사람이 매번 확인 → 커밋.
+            </p>
+            <p style="font-size: 14px; color: var(--ink)">
+              사실은 <b>자동 게이트 보정 데이터를 수집하는 단계.</b> "검사관
+              판정 == 사람 판정"이 반복 일치하는지 progress.md에 기록.
+            </p>
+          </div>
+          <div class="card phase p2">
+            <div class="h">
+              <span class="num">2</span>
+              <h3 style="margin: 0; font-size: 18px">워크플로우 (나중)</h3>
+            </div>
+            <p style="font-size: 14px">
+              여러 챕터 자동 연속 처리. 깨끗한 건 자동 통과, 의심스러운 것만
+              격리. 사람은 격리 목록만 봄.
+            </p>
+            <p style="font-size: 14px; color: var(--ink)">
+              신호 일치율이 충분히 쌓였을 때 전환.
+              <b>감이 아니라 일치 횟수로 결정.</b>
+            </p>
+          </div>
+        </div>
+        <div class="codeblk" style="margin-top: 16px">
+          <span class="k">자동 통과 규칙 (2단계 게이트)</span>
+
+          <span class="k">if</span> Critical == 0
+          <span class="k">&&</span> Major == 0
+          <span class="k">&&</span> 전체_confidence &gt;= 90 →
+          <span class="ok">자동 통과</span> (사람 안 봄)
+          <span class="k">else</span>
+          → <span class="bad">격리</span> (사람이 봄)
+
+          <span style="color: var(--faint)"
+            ># 1단계에서는 이 규칙을 "계산만" 하고 실제론 사람이 다 본다. #
+            계산값과 사람 판정이 N회 일치 → 그때 게이트를 실제 가동.</span
+          >
+        </div>
+      </section>
+
+      <!-- ARTIFACTS -->
+      <section>
+        <h2>구성 요소 · 만들 파일</h2>
+        <div class="card artifacts">
+          <div class="row">
+            <span class="path">.claude/agents/translator.md</span
+            ><span class="desc">번역가 (sonnet) 직무기술서</span>
+          </div>
+          <div class="row">
+            <span class="path">.claude/agents/reviewer.md</span
+            ><span class="desc">정확성 검사관 (opus) — 플래그 체계 내장</span>
+          </div>
+          <div class="row">
+            <span class="path">.claude/agents/sample-grader.md</span
+            ><span class="desc">표본 채점관 (sonnet/haiku) — 백지 랭킹</span>
+          </div>
+          <div class="row">
+            <span class="path">.claude/commands/translate-chapter.md</span
+            ><span class="desc">1단계 슬래시 커맨드 (컨베이어 시동)</span>
+          </div>
+          <div class="row">
+            <span class="path">.claude/rule/korean-translation-rule.md</span
+            ><span class="desc"
+              >규칙서 — 톤(존댓말)·VitePress 보존·용어집 계약</span
+            >
+          </div>
+          <div class="row">
+            <span class="path">translation/glossary.md</span
+            ><span class="desc"
+              >용어집 4컬럼: 中文 · 한국어표준 · 영어유지 · 금지어</span
+            >
+          </div>
+          <div class="row">
+            <span class="path">translation/glossary-candidates.md</span
+            ><span class="desc">AI 발견 신규 용어 누적 (사람 승인 대기)</span>
+          </div>
+          <div class="row">
+            <span class="path">translation/qa-log.md</span
+            ><span class="desc">발견·수정 이력 (추적성)</span>
+          </div>
+          <div class="row">
+            <span class="path">translation/progress.md</span
+            ><span class="desc"
+              >챕터별 상태·루프수·confidence·사람판정 (보정 데이터)</span
+            >
+          </div>
+          <div class="row">
+            <span class="path">translation/reviews/&lt;chapter&gt;.md</span
+            ><span class="desc">챕터별 리뷰 리포트 (랜덤 5 + 워스트 2)</span>
+          </div>
+          <div class="row">
+            <span class="path">translation/check-translation.mjs</span
+            ><span class="desc">기계 검사 풀세트 + 빌드 (S3, AI 없음)</span>
+          </div>
+        </div>
+      </section>
+
+      <footer>
+        <p>
+          <span class="tag">DESIGN DOC</span> · 번역 결과물은
+          <code>docs/ko-kr/</code>에 직접 생성, 이미지는
+          <code>../../../zh-cn/</code> 경로 재사용 · 톤: 존댓말(~합니다) · 단위:
+          사람=챕터, AI=섹션(<code>##</code>).
+        </p>
+      </footer>
+    </div>
+  </body>
+</html>
