@@ -13,7 +13,7 @@
 ## stage-2 frontend
 | 챕터 | 상태 | 루프수 | Critical/Major/Minor | confidence | 게이트판정 | 사람판정 | 일치? | 비고 |
 |------|------|--------|----------------------|-----------|-----------|---------|-------|------|
-| frontend/lovart-assets | 완료 | 2 | 0/0/4 | 88 | 격리 | 승인 | 과보수 | 게이트=격리(88<90)였으나 사람 검수 후 승인. 워스트2(§3·§4) 표현 수정+Minor 4 반영. 빌드 통과. 신규용어 5건 glossary 편입 |
+| frontend/lovart-assets | 검수대기 | 2 | 0/0/2 | 90 | 자동통과 | - | - | 정책C 재번역(코드 안 자연어까지). T1(文生图→text-to-image)·A4 수정. 빌드 통과. 신규 고유명사 Doubao 웹검증·편입. 후보 裂变场景 대기 |
 | frontend/figma-mastergo | 대기 | - | - | - | - | - | - | |
 | frontend/ui-design | 대기 | - | - | - | - | - | - | 42자 스텁(거의 빈 파일) |
 | frontend/multi-product-ui | 대기 | - | - | - | - | - | - | |

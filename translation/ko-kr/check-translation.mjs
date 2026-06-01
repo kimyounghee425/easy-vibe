@@ -1,19 +1,19 @@
 #!/usr/bin/env node
 /**
- * check-translation.mjs — 번역 기계 검사 (S3, 0차 관문)
+ * check-translation.mjs — Machine-based translation check (S3, gate 0)
  *
- * 사람도 AI도 없이 "셀 수 있는 것"만 자동 검사합니다.
- * 의미·뉘앙스는 검사관(reviewer) 에이전트가 담당하므로 여기서 보지 않습니다.
+ * Automatically checks only "countable" things, with no human or AI involved.
+ * Meaning and nuance are handled by the reviewer agent, so they are not checked here.
  *
- * 사용법:
+ * Usage:
  *   node translation/check-translation.mjs docs/ko-kr/stage-2/frontend/lovart-assets/index.md
  *   node translation/check-translation.mjs docs/ko-kr/.../index.md --build
  *
- * 인자: 번역본(ko-kr) 경로. 원문(zh-cn) 경로는 /ko-kr/ → /zh-cn/ 치환으로 유도.
- * --build : 끝에 `npm run build`를 1회 실행(느림). 루프 매 회차가 아니라 마지막에만 권장.
+ * Argument: path to the translation (ko-kr). The source (zh-cn) path is derived by replacing /ko-kr/ → /zh-cn/.
+ * --build : Run `npm run build` once at the end (slow). Recommended only at the end, not on every loop iteration.
  *
- * 종료 코드: 0 = PASS, 1 = FAIL (구조/링크/frontmatter 불일치 등 hard 위반)
- * WARN(중국어 잔존·금지어 의심)은 보고하되 종료 코드를 바꾸지 않습니다(오탐 가능 → 검사관/사람 확인).
+ * Exit codes: 0 = PASS, 1 = FAIL (hard violations such as structure/link/frontmatter mismatches)
+ * WARN (suspected leftover Chinese / forbidden words) is reported but does not change the exit code (possible false positives → confirm with reviewer/human).
  */
 
 import { readFileSync, existsSync } from 'node:fs'
@@ -21,7 +21,8 @@ import { execSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { dirname, resolve, relative } from 'node:path'
 
-const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url)) // translation/ko-kr
+const ROOT = resolve(SCRIPT_DIR, '../..') // repo root (translation/ko-kr → translation → root)
 
 const args = process.argv.slice(2)
 const doBuild = args.includes('--build')
@@ -118,7 +119,7 @@ function cjkHits(src) {
 
 /** 금지어 파싱: glossary.md 의 4번째 컬럼 */
 function loadForbidden() {
-  const gPath = resolve(ROOT, 'translation/glossary.md')
+  const gPath = resolve(SCRIPT_DIR, 'glossary.md')
   if (!existsSync(gPath)) return []
   const terms = new Set()
   for (const line of lines(readFileSync(gPath, 'utf8'))) {
@@ -240,7 +241,11 @@ else {
     textCjk.slice(0, 8).forEach((h) => report.push(`       L${h.n}: ${h.text}`))
     if (textCjk.length > 8) report.push(`       … 외 ${textCjk.length - 8}줄`)
   }
-  if (codeCjk.length) warn(`코드블록 내 한자 ${codeCjk.length}줄 (보통 정상 — 코드 주석)`)
+  if (codeCjk.length) {
+    warn(`코드블록 내 한자 ${codeCjk.length}줄 — 정책 C상 주석·프롬프트·예시 자연어는 번역돼야 함(코드 식별자만 원문). 검사관이 A2로 확인:`)
+    codeCjk.slice(0, 8).forEach((h) => report.push(`       L${h.n}: ${h.text}`))
+    if (codeCjk.length > 8) report.push(`       … 외 ${codeCjk.length - 8}줄`)
+  }
 }
 
 // 7. 금지어 스캔 (distinctive 외래어만 — 짧은 흔한 단어는 검사관 T1 담당)
